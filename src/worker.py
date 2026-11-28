@@ -27,6 +27,7 @@ from routing import ManualSession, SessionRouter, owns_source, validate_target
 from source_client import connect_source
 from sender_resolver import SenderResolver
 from media_buffer import MediaBuffer
+from gapless import Lookahead
 
 FRAME_BYTES = 4800  # 25 ms, 48 kHz, stereo s16le
 SILENCE = bytes(FRAME_BYTES)
@@ -124,9 +125,32 @@ class Worker:
         self.media_buffer = None
         self.seek_timing = None
         self.pcm_read_task = None
+        enabled = config.get("gapless_next_track", False)
+        seconds = config.get("gapless_buffer_seconds", 60)
+        if type(enabled) is not bool:
+            raise ValueError("gapless_next_track must be boolean")
+        if type(seconds) is not int or not 1 <= seconds <= 60:
+            raise ValueError("gapless_buffer_seconds must be between 1 and 60")
+        self.lookahead = Lookahead(self.spawn_decoder, emit, seconds, verify_ssl=self.verify_ssl) if enabled else None
+        self.gapless_enabled = enabled
+        self.handoff = None
+        self.handoff_sequence = 0
+        self.promoted_handoff = None
+        self.validation_task = None
+        self.selection_generation = 0
 
-    def invalidate(self):
+    def invalidate(self, *, keep_selection=False):
         self.generation += 1
+        self.promoted_handoff = None
+        if not keep_selection:
+            self.selection_generation += 1
+        if self.handoff:
+            self.handoff[1].set()
+            self.handoff = None
+        if self.lookahead:
+            self.lookahead.clear()
+        if not keep_selection and self.validation_task and not self.validation_task.done():
+            self.validation_task.cancel()
         if self.resolution_task and not self.resolution_task.done():
             self.resolution_task.cancel()
 
@@ -240,7 +264,7 @@ class Worker:
         if self.manual:
             async with self.lock:
                 if not self.streaming.is_set():
-                    self.invalidate()
+                    self.invalidate(keep_selection=True)
                     await self.stop_decoder()
                     self.decoder_pending = bool(self.info and self.router.active)
             return
@@ -268,7 +292,7 @@ class Worker:
         # Pause consumption immediately, then flush MA's queued output via Stop.
         # Keep metadata, position, source selection and power ownership intact.
         self.paused = True
-        self.invalidate()
+        self.invalidate(keep_selection=True)
         self.decoder_pending = False
         await self.router.suspend()
         await self.stop_capture()
@@ -289,7 +313,7 @@ class Worker:
     async def seek_continuously(self, position):
         """Replace decoder input, retaining the already-owned output stream."""
         await self.router.require_ownership()
-        self.invalidate()
+        self.invalidate(keep_selection=True)
         self.decoder_pending = False
         try:
             await self.decoder_at(position)
@@ -305,11 +329,11 @@ class Worker:
             await self.router.finish()
             raise
 
-    async def read_pcm(self, decoder):
+    async def read_pcm(self, decoder, count=FRAME_BYTES):
         started = asyncio.get_running_loop().time()
         async with asyncio.timeout(15):
             async with self.decoder_read_lock:
-                pcm = await decoder.stdout.readexactly(FRAME_BYTES)
+                pcm = await decoder.stdout.readexactly(count)
         return pcm, round((asyncio.get_running_loop().time() - started) * 1000)
 
     async def stream(self):
@@ -373,15 +397,24 @@ class Worker:
                         if decoder is self.decoder:
                             self.decoder = None
                             expected = (self.info or {}).get("audio_duration") or self.duration
-                            if math.isfinite(expected) and expected > self.position + 2:
+                            if math.isfinite(expected) and expected > self.position + len(e.partial) / 192000 + 2:
                                 emit("PLAYBACK_ERROR", reason="Audio stream ended before track completion",
                                      video_id=self.video_id, position=round(self.position, 3),
                                      duration=expected)
                             elif code == 0:
-                                emit("TRACK_ENDED", video_id=self.video_id)
+                                joined = await self.join_next(e.partial)
+                                if joined is not None:
+                                    pcm, generation, read_ms = joined
+                                    kind = "audio"
+                                    if self.nonblocking_pcm:
+                                        self.pcm_read_task = asyncio.create_task(self.read_pcm(self.decoder))
+                                    e = None
+                                elif generation != self.generation:
+                                    continue
                             else:
                                 emit("PLAYBACK_ERROR", reason="Decoder failed")
-                        pcm = e.partial + bytes(FRAME_BYTES - len(e.partial))
+                        if e is not None:
+                            pcm = e.partial + bytes(FRAME_BYTES - len(e.partial))
                 feed_started = asyncio.get_running_loop().time()
                 await capture.feed(apply_input_volume(pcm, self.volume) if self.manual else pcm)
                 feed_ms = round((asyncio.get_running_loop().time() - feed_started) * 1000)
@@ -411,6 +444,41 @@ class Worker:
                 self.streaming.clear()
             with contextlib.suppress(Exception):
                 await capture.stop()
+
+    async def join_next(self, partial):
+        """Ask the receiver to select; join samples only after explicit promotion."""
+        handoff = None
+        if self.gapless_enabled and self.lookahead and self.lookahead.ready:
+            self.handoff_sequence += 1
+            handoff = (self.handoff_sequence, asyncio.Event())
+            self.handoff = handoff
+        emit("TRACK_ENDED", video_id=self.video_id, playback_id=self.selection_generation,
+             **({"handoff_id": handoff[0]} if handoff else {}))
+        if not handoff:
+            return None
+        started = asyncio.get_running_loop().time()
+        try:
+            async with asyncio.timeout(0.25):
+                await handoff[1].wait()
+        except TimeoutError:
+            emit("LOOKAHEAD_MISS", reason="handoff_timeout")
+        finally:
+            if self.handoff is handoff:
+                self.handoff = None
+        if self.promoted_handoff != handoff[0] or not self.decoder:
+            return None
+        generation = self.generation
+        try:
+            tail, read_ms = await self.read_pcm(self.decoder, FRAME_BYTES - len(partial))
+        except asyncio.IncompleteReadError as error:
+            tail, read_ms = error.partial, 0
+        if generation != self.generation:
+            return None
+        self.position += len(tail) / 192000
+        pcm = partial + tail
+        emit("LOOKAHEAD_BOUNDARY", duration_ms=round(
+            (asyncio.get_running_loop().time() - started) * 1000), partial_bytes=len(partial))
+        return pcm + bytes(FRAME_BYTES - len(pcm)), generation, read_ms
 
     async def stop_decoder(self):
         started = asyncio.get_running_loop().time()
@@ -456,12 +524,23 @@ class Worker:
         await self.stop_decoder()
         if not self.info:
             raise RuntimeError("No track loaded")
-        url = self.info.get("url")
+        self.decoder = await self.spawn_decoder(
+            self.info, position, self.media_buffer.url if self.media_buffer else None)
+        self.position = position
+        if self.nonblocking_pcm:
+            self.pcm_read_task = asyncio.create_task(self.read_pcm(self.decoder))
+        if self.seek_timing:
+            self.seek_timing["generation"] = self.generation
+        emit("DECODER_STARTED", position=position, generation=self.generation,
+             duration_ms=round((asyncio.get_running_loop().time() - started) * 1000))
+
+    async def spawn_decoder(self, info, position, local_url=None):
+        url = info.get("url")
         if not url or not url.startswith("https://"):
             raise RuntimeError("Extractor did not return an HTTPS audio stream")
-        if self.media_buffer:
-            url = self.media_buffer.url
-        if self.media_buffer:
+        if local_url:
+            url = local_url
+        if local_url:
             input_options = ("-rw_timeout", "10000000")
         else:
             tls_options = ("-tls_verify", "1" if self.verify_ssl else "0")
@@ -470,24 +549,73 @@ class Worker:
                 tls_options += ("-ca_file", ca_file)
             input_options = (*FFMPEG_HTTP_OPTIONS, *tls_options)
         # No shell or raw stderr dump: signed URLs must not enter logs.
-        self.decoder = await asyncio.create_subprocess_exec(
+        decoder = await asyncio.create_subprocess_exec(
             "ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "verbose",
             *input_options,
-            "-user_agent", (self.info.get("http_headers") or {}).get("User-Agent", "cast2sendspin"),
+            "-user_agent", (info.get("http_headers") or {}).get("User-Agent", "cast2sendspin"),
             "-ss", str(position), "-i", url, "-vn",
             "-ac", "2", "-ar", "48000", "-f", "s16le", "pipe:1",
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
         )
-        diagnostic = asyncio.create_task(self.read_decoder_diagnostics(self.decoder, self.generation))
+        diagnostic = asyncio.create_task(self.read_decoder_diagnostics(decoder, self.generation))
         self.decoder_diagnostics.add(diagnostic)
         diagnostic.add_done_callback(self.decoder_diagnostics.discard)
-        self.position = position
-        if self.nonblocking_pcm:
-            self.pcm_read_task = asyncio.create_task(self.read_pcm(self.decoder))
-        if self.seek_timing:
-            self.seek_timing["generation"] = self.generation
-        emit("DECODER_STARTED", position=position, generation=self.generation,
-             duration_ms=round((asyncio.get_running_loop().time() - started) * 1000))
+        return decoder
+
+    async def promote_next(self, selection, handoff_id, position):
+        async with self.lock:
+            if (not self.gapless_enabled or not self.lookahead or not self.handoff or self.handoff[0] != handoff_id
+                    or position != 0 or self.paused or not self.router.active
+                    or (not self.manual and self.router.suspended) or not self.streaming.is_set()):
+                return False
+            entry = self.lookahead.take(selection)
+            if not entry:
+                emit("LOOKAHEAD_MISS", reason="selection_or_authorization")
+                return False
+            handoff = self.handoff
+            # No awaited I/O between taking the prepared decoder and making it
+            # visible to capture. Old cache cleanup is not on the audio path.
+            self.invalidate()
+            cache, self.media_buffer = self.media_buffer, None
+            if cache:
+                self.lookahead.background(cache.close())
+            self.info, self.video_id = entry.info, selection["video_id"]
+            self.duration = float(entry.info.get("duration") or 0)
+            self.position = 0
+            self.decoder = entry.decoder
+            self.decoder_pending = False
+            self.promoted_handoff = handoff_id
+            self.seek_timing = None
+            if entry.selection["context"].get("params") != selection["context"].get("params"):
+                self.validation_task = self.lookahead.background(
+                    self.validate_promoted(entry.info, selection, self.selection_generation))
+            handoff[1].set()
+            emit("LOOKAHEAD_HIT", video_id=self.video_id)
+            return True
+
+    async def validate_promoted(self, previous, selection, generation):
+        try:
+            fresh = await self.lookahead.resolver.resolve(selection["video_id"], selection["context"])
+            if (not previous.get("representation")
+                    or fresh.get("representation") != previous["representation"]):
+                raise ValueError("Representation changed")
+            async with self.lock:
+                if generation == self.selection_generation:
+                    self.info = fresh
+                    emit("LOOKAHEAD_VALIDATED", video_id=self.video_id)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            async with self.lock:
+                if generation != self.selection_generation:
+                    return
+                # Provisional audio may already have played. Fail closed rather
+                # than continue a representation the actual selection rejected.
+                self.validation_task = None
+                self.invalidate()
+                await self.stop_decoder()
+                await self.router.finish()
+                emit("PLAYBACK_ERROR", reason="Next-track validation failed")
 
     async def read_decoder_diagnostics(self, decoder, generation):
         """Drain stderr using bounded memory; expose only fixed reason codes."""
@@ -608,9 +736,36 @@ class Worker:
     def state(self):
         return {"position": self.position, "duration": self.duration,
                 "volume": self.volume, "paused": self.paused,
-                "active": bool(self.router and self.router.active)}
+                "active": bool(self.router and self.router.active),
+                **({"playback_id": self.selection_generation} if self.lookahead else {})}
 
     async def command(self, method, args):
+        if method == "configure_playback":
+            enabled = args.get("gapless_next_track")
+            seconds = args.get("gapless_buffer_seconds")
+            if type(enabled) is not bool:
+                raise ValueError("gapless_next_track must be boolean")
+            if type(seconds) is not int or not 1 <= seconds <= 60:
+                raise ValueError("gapless_buffer_seconds must be between 1 and 60")
+            if type(args.get("stop_receiver_on_seek")) is not bool:
+                raise ValueError("Seek stop setting must be boolean")
+            async with self.lock:
+                changed = (enabled != self.gapless_enabled
+                           or seconds != self.config.get("gapless_buffer_seconds", 60))
+                if enabled and self.lookahead is None:
+                    self.lookahead = Lookahead(
+                        self.spawn_decoder, emit, seconds, verify_ssl=self.verify_ssl)
+                if changed and self.lookahead:
+                    # An adopted decoder and its pending validation belong to
+                    # current playback, not the speculative preparation.
+                    self.lookahead.clear()
+                    self.lookahead.seconds = seconds
+                    if self.handoff:
+                        self.handoff[1].set()
+                        self.handoff = None
+                self.gapless_enabled = enabled
+                self.config.update(gapless_next_track=enabled, gapless_buffer_seconds=seconds)
+                return await self.command("configure_seek", args)
         if method == "configure_seek":
             value = args.get("stop_receiver_on_seek")
             if type(value) is not bool:
@@ -624,7 +779,17 @@ class Worker:
             emit("PLAYBACK_SETTINGS_APPLIED", stop_receiver_on_seek=value)
             return self.state()
         if method == "play":
+            if await self.promote_next(
+                {"video_id": args["video_id"], "context": args.get("context") or {},
+                 "occurrence": args.get("occurrence")},
+                args.get("handoff_id"), float(args.get("position", 0)),
+            ):
+                return self.state()
             return await self.play(args["video_id"], float(args.get("position", 0)), args.get("context"))
+        if method == "lookahead":
+            if self.lookahead and self.gapless_enabled:
+                self.lookahead.update(args.get("selection") if self.router and self.router.active else None)
+            return self.state()
         async with self.lock:
             if method == "state":
                 return self.state()
@@ -639,6 +804,8 @@ class Worker:
                 self.decoder_pending = False
                 self.position = self.duration = 0
             elif method == "track_stop":
+                if self.handoff and args.get("handoff_id") == self.handoff[0]:
+                    return self.state()
                 self.invalidate()
                 self.seek_timing = None
                 await self.stop_decoder()
@@ -682,11 +849,11 @@ class Worker:
                     if not was_paused:
                         await self.resume_output()
                 elif not self.streaming.is_set():
-                    self.invalidate()
+                    self.invalidate(keep_selection=True)
                     self.position = position
                     self.decoder_pending = True
                 else:
-                    self.invalidate()
+                    self.invalidate(keep_selection=True)
                     await self.decoder_at(position)
                     self.decoder_pending = False
             elif method == "volume":
@@ -767,6 +934,8 @@ class Worker:
                 with contextlib.suppress(asyncio.CancelledError):
                     await self.resolver_warmup_task
             await self.resolver.close()
+            if self.lookahead:
+                await self.lookahead.close()
             if self.capture_task:
                 self.capture_task.cancel()
                 with contextlib.suppress(asyncio.CancelledError):

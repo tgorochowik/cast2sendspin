@@ -45,6 +45,14 @@ export function validateRegistry(registry) {
           || typeof registry.playback.stop_receiver_on_seek !== 'boolean')) {
     throw new Error('Seek stop setting must be boolean');
   }
+  if (registry.playback?.gapless_next_track !== undefined
+      && typeof registry.playback.gapless_next_track !== 'boolean') {
+    throw new Error('Gapless setting must be boolean');
+  }
+  const seconds = registry.playback?.gapless_buffer_seconds;
+  if (seconds !== undefined && (!Number.isInteger(seconds) || seconds < 1 || seconds > 60)) {
+    throw new Error('Gapless buffer must be an integer from 1 to 60 seconds');
+  }
   if (registry.manual && registry.manual.player_id !== '__manual_source__') throw new Error('Invalid manual source');
   const ids = new Set(), ports = new Set(), players = new Set(), uuids = new Set();
   for (const r of [...registry.routes, ...(registry.manual ? [registry.manual] : [])]) {

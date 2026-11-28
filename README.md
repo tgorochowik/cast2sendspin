@@ -75,7 +75,15 @@ encoded-audio memory cache, without re-encoding or additional quality loss.
 Playback starts after one small chunk, not the full download; seeks prioritize
 missing ranges. The limit is 32 MiB per receiver. Unknown-size, oversized, or
 unsupported range responses fall back to direct streaming during initialization.
-Nothing is saved to disk, shared between sessions, or fetched for the next track.
+Nothing is saved to disk or shared between sessions. Next-track preparation is
+separate and disabled by default.
+
+### Seamless next-track playback
+
+In the web UI's **Playback** section, enable **Prepare next track**
+to reduce gaps when songs advance automatically. Set **Next-track buffer
+(seconds)** to 1–60 seconds (default: 60). Preparation is off by default and
+does not speed up manual skips. Save applies changes without restarting casting.
 
 ### Seeking preference
 
@@ -96,9 +104,8 @@ precedence. Older configurations retain their original stop-on-seek behavior
 unless a preference was set.
 
 See the [seek evaluation](docs/seek-buffer-evaluation.md) for the measured
-first-PCM timings and listening observations, and the
-[latency notes](docs/playback-latency-notes.md) for the removed next-track lookahead
-experiment. Faster PCM delivery is not a promise of an instant audible seek.
+first-PCM timings and listening observations. Faster PCM delivery is not a
+promise of an instant audible seek.
 
 ## Docker (optional)
 

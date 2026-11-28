@@ -1,4 +1,5 @@
 import { pathToFileURL } from 'node:url';
+import { createHash } from 'node:crypto';
 import Innertube from 'youtubei.js';
 import './youtube-sandbox.mjs';
 
@@ -32,6 +33,23 @@ export function validateMediaUrl(value) {
     throw new Error('INVALID_MEDIA_URL');
   }
   return url.toString();
+}
+
+// Private evidence only: never logged or persisted. A bounded prefix hash plus
+// metadata is conservative evidence, NOT proof that entire files are identical.
+export function representationFingerprint(videoId, format, prefix) {
+  const fields = ['itag', 'contentLength', 'lastModified', 'approxDurationMs',
+    'audioSampleRate', 'audioChannels'];
+  if (!fields.every(key => Number.isSafeInteger(Number(format[key])) && Number(format[key]) > 0)
+      || typeof format.mimeType !== 'string'
+      || (format.audioTrack && (typeof format.audioTrack.id !== 'string' || !format.audioTrack.id))
+      || prefix.length !== Math.min(4096, Number(format.contentLength))) return undefined;
+  return createHash('sha256').update(JSON.stringify([
+    videoId, ...fields.map(key => String(format[key])), format.mimeType,
+    format.audioTrack?.id ?? null, format.isDrc ?? false,
+    format.distinctParams ?? null, format.xtags ?? null,
+    prefix.length, createHash('sha256').update(prefix).digest('hex')
+  ])).digest('hex');
 }
 
 export async function resolveSender(
@@ -73,6 +91,7 @@ export async function resolveSender(
         // Check access before claiming an MA source. No credential substitution.
         const accessStarted = performance.now();
         let reader;
+        let prefix;
         try {
           const check = await fetch(url, {
             headers: { Range: 'bytes=0-4095' },
@@ -80,8 +99,17 @@ export async function resolveSender(
           });
           reader = check.body?.getReader();
           if (!check.ok) continue;
-          const chunk = await reader?.read();
-          if (!chunk?.value?.length) continue;
+          const chunks = [];
+          let length = 0;
+          while (reader && length < 4096) {
+            const chunk = await reader.read();
+            if (chunk.done || !chunk.value?.length) break;
+            const part = chunk.value.subarray(0, 4096 - length);
+            chunks.push(Buffer.from(part));
+            length += part.length;
+          }
+          prefix = Buffer.concat(chunks);
+          if (!prefix.length) continue;
         } finally {
           try { await reader?.cancel(); }
           finally { timing.access_ms += Math.round(performance.now() - accessStarted); }
@@ -94,6 +122,7 @@ export async function resolveSender(
           ...(Number.isSafeInteger(Number(format.contentLength)) && Number(format.contentLength) > 0
             ? { content_length: Number(format.contentLength) } : {}),
           resolver: 'sender', itag: format.itag,
+          representation: representationFingerprint(video.id, format, prefix),
           bitrate: format.averageBitrate || format.bitrate || 0
         };
       } catch { /* Try another audio format under the SAME sender credential. */ }

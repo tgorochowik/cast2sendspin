@@ -89,10 +89,10 @@ function effectiveConfig(route) {
 
 async function pushPlaybackSettings(id, entry) {
   const settings = playbackSettings(registry, config);
-  if (entry.status !== 'running' || entry.appliedStop === settings.stop_receiver_on_seek) return;
+  if (entry.status !== 'running' || entry.appliedPlayback === JSON.stringify(settings)) return;
   try {
     await requestPlaybackSettings(entry.child, settings);
-    entry.appliedStop = settings.stop_receiver_on_seek;
+    entry.appliedPlayback = JSON.stringify(settings);
     await log('PLAYBACK_SETTINGS_APPLIED', { id, ...settings });
   } catch {
     await log('PLAYBACK_SETTINGS_PENDING', { id });
@@ -137,7 +137,7 @@ async function startChild(route) {
   });
   const entry = {
     child, status: 'starting', fingerprint, stopping: false,
-    appliedStop: childConfig.stop_receiver_on_seek
+    appliedPlayback: JSON.stringify(playbackSettings(registry, config))
   };
   children.set(route.id, entry);
   child.stderr.on('data', () => {}); // Never forward raw upstream output.
@@ -228,7 +228,7 @@ function state() {
     playback: {
       ...playbackSettings(registry, config),
       pending: [...children.values()].some(entry =>
-        entry.appliedStop !== playbackSettings(registry, config).stop_receiver_on_seek)
+        entry.appliedPlayback !== JSON.stringify(playbackSettings(registry, config)))
     },
   };
 }

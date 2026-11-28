@@ -46,7 +46,7 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--primary); o
 .details, .reason { font-size: 11px; margin-top: 4px; }
 .reason:empty { display: none; }
 .field { display: flex; flex-direction: column; gap: 8px; color: var(--muted); font-size: 12px; min-width: 0; }
-input:not([type]), input[type=text] { width: 100%; min-width: 0; border: 1px solid #454b57; border-radius: 5px; padding: 10px 12px; background: transparent; color: var(--text); font: inherit; font-size: 13px; }
+input:not([type]), input[type=text], input[type=number] { width: 100%; min-width: 0; border: 1px solid #454b57; border-radius: 5px; padding: 10px 12px; background: transparent; color: var(--text); font: inherit; font-size: 13px; }
 input:disabled { color: #818792; border-color: #343840; }
 .status-cell { display: flex; flex-direction: column; gap: 6px; }
 .badge { font-size: 11px; color: var(--muted); text-transform: capitalize; }

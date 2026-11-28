@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { Readable } from 'node:stream';
 import {
   audioCandidates, credentialContext, createSenderResolver,
-  resolveSender, serve, validateMediaUrl
+  resolveSender, serve, validateMediaUrl, representationFingerprint
 } from '../src/youtube-resolver.mjs';
 import { sandboxEvaluate } from '../src/youtube-sandbox.mjs';
 
@@ -36,6 +36,59 @@ test('media URL validation blocks unexpected protocols, hosts and credentials', 
     'https://user:pass@r1.googlevideo.com/', 'https://r1.googlevideo.com:9999/']) {
     assert.throws(() => validateMediaUrl(url));
   }
+});
+
+test('representation evidence requires metadata and distinguishes revisions and variants', () => {
+  const format = {
+    itag: 774, contentLength: '12345', lastModified: '123456789',
+    approxDurationMs: '123000', audioSampleRate: '48000', audioChannels: 2,
+    mimeType: 'audio/webm; codecs="opus"', audioTrack: { id: 'en' }
+  };
+  const prefix = Buffer.alloc(4096, 3);
+  const key = representationFingerprint('ZFZM6jDTWd4', format, prefix);
+  assert.match(key, /^[0-9a-f]{64}$/);
+  for (const change of [
+    { itag: 141 }, { mimeType: 'audio/mp4' }, { contentLength: '12346' },
+    { lastModified: '987654321' }, { audioTrack: { id: 'de' } },
+    { isDrc: true }, { xtags: 'variant' }, { distinctParams: 'different' },
+    { audioSampleRate: '44100' }, { audioChannels: 1 }, { approxDurationMs: '124000' }
+  ]) {
+    assert.notEqual(representationFingerprint('ZFZM6jDTWd4', { ...format, ...change }, prefix), key);
+  }
+  assert.notEqual(representationFingerprint('ZFZM6jDTWd4', format, Buffer.from('other')), key);
+  for (const change of [{ audioTrack: {} }, { lastModified: undefined },
+    { audioSampleRate: 'invalid' }, { contentLength: 0 }]) {
+    assert.equal(representationFingerprint('ZFZM6jDTWd4', { ...format, ...change }, prefix), undefined);
+  }
+});
+
+test('access evidence uses identical bounded bytes regardless of HTTP chunk boundaries', async t => {
+  const bytes = Buffer.alloc(4096, 5);
+  let chunks, cancelled = 0;
+  t.mock.method(globalThis, 'fetch', async () => ({
+    ok: true, body: { getReader: () => ({
+      async read() { return chunks.length ? { value: chunks.shift() } : { done: true }; },
+      async cancel() { cancelled++; }
+    }) }
+  }));
+  const create = async () => {
+    const tube = fakeTube();
+    tube.actions.execute = async () => ({ data: {
+      playabilityStatus: { status: 'OK' },
+      streamingData: { adaptiveFormats: [{
+        itag: 774, mimeType: 'audio/webm', url: 'x', contentLength: '9999',
+        lastModified: '12345', approxDurationMs: '10000', audioSampleRate: '48000', audioChannels: 2
+      }] }
+    } });
+    return tube;
+  };
+  chunks = [bytes.subarray(0, 3), bytes.subarray(3, 100), bytes.subarray(100)];
+  const a = await resolveSender({ id: 'ZFZM6jDTWd4', context: { ctt: 'synthetic' } }, create);
+  chunks = [Buffer.concat([bytes, Buffer.alloc(4096, 9)])];
+  const b = await resolveSender({ id: 'ZFZM6jDTWd4', context: { ctt: 'synthetic' } }, create);
+  assert.equal(a.representation, b.representation);
+  assert.ok(a.representation);
+  assert.equal(cancelled, 2);
 });
 
 test('resolution uses sender authorization, checks access, and clears credentials', async t => {

@@ -84,10 +84,16 @@ function render() {
   const stopOnSeek = playbackForm.elements.namedItem('stop_receiver_on_seek');
   stopOnSeek.checked = snapshot.playback.stop_receiver_on_seek;
   stopOnSeek.disabled = false;
+  const gapless = playbackForm.elements.namedItem('gapless_next_track');
+  gapless.checked = snapshot.playback.gapless_next_track;
+  gapless.disabled = false;
+  const bufferSeconds = playbackForm.elements.namedItem('gapless_buffer_seconds');
+  bufferSeconds.value = snapshot.playback.gapless_buffer_seconds;
+  bufferSeconds.disabled = false;
   playbackForm.querySelector('button').disabled = false;
   $('#playback-status').textContent = snapshot.playback.pending
     ? 'Saved; waiting for receivers to acknowledge the change.'
-    : 'Applies to the next seek without restarting active casting sessions.';
+    : 'Seeking applies on the next seek; preparation changes apply to upcoming transitions. No casting restart.';
   $('#refresh').disabled = false;
   modeButtons.forEach(button => {
     button.disabled = false;
@@ -155,7 +161,9 @@ $('#playback-form').addEventListener('submit', event => {
   event.preventDefault();
   if (busy) return;
   void action('/api/playback', {
-    stop_receiver_on_seek: event.currentTarget.elements.namedItem('stop_receiver_on_seek').checked
+    stop_receiver_on_seek: event.currentTarget.elements.namedItem('stop_receiver_on_seek').checked,
+    gapless_next_track: event.currentTarget.elements.namedItem('gapless_next_track').checked,
+    gapless_buffer_seconds: Number(event.currentTarget.elements.namedItem('gapless_buffer_seconds').value)
   });
 });
 $('#manual-form').addEventListener('submit', event => {

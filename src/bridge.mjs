@@ -109,12 +109,15 @@ class Worker extends EventEmitter {
 }
 
 const worker = new Worker();
-bindPlaybackSettings(process, worker);
+let player;
+bindPlaybackSettings(process, worker, settings => player?.configurePlayback(settings));
 let receiver;
 let stopping = false;
+let lookaheadTimer;
 async function stop() {
   if (stopping) return;
   stopping = true;
+  clearInterval(lookaheadTimer);
   log('SHUTDOWN');
   const deadline = setTimeout(() => {
     worker.process?.kill('SIGKILL');
@@ -149,7 +152,9 @@ process.on('unhandledRejection', () => { log('UNHANDLED_REJECTION'); void stop()
 
 try {
   await worker.start();
-  const player = new BridgePlayer(worker);
+  player = new BridgePlayer(worker, config);
+  lookaheadTimer = setInterval(() => player.observeNext(), 1000);
+  lookaheadTimer?.unref();
   player.setLogger(logger);
   receiver = createReceiver(player, {
     device: { name: config.receiver_name, screenName: config.receiver_name },
@@ -167,7 +172,7 @@ try {
         position: worker.state.position, duration: worker.state.duration
       });
       // One queue authority: the YouTube receiver selects the next item.
-      void player.next().catch(() => log('QUEUE_ADVANCE_FAILED'));
+      void player.advanceAutomatically(message).catch(() => log('QUEUE_ADVANCE_FAILED'));
     } else if (message.event === 'TAKEN_OVER') {
       void (async () => {
         await player.yieldToMA();

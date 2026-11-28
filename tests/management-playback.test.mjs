@@ -95,21 +95,34 @@ test('management preference API is CSRF-protected, strict, persistent and does n
     assert.equal((await post({ stop_receiver_on_seek: true }, 'wrong')).status, 403);
     assert.equal((await post({ stop_receiver_on_seek: true }, state.csrf, 'http://attacker.test')).status, 403);
     assert.equal((await post({ stop_receiver_on_seek: 'true' })).status, 400);
-    const response = await post({ stop_receiver_on_seek: true });
+    assert.equal((await post({ stop_receiver_on_seek: true, gapless_buffer_seconds: 61 })).status, 400);
+    assert.equal((await post({ stop_receiver_on_seek: true, gapless_next_track: 'true' })).status, 400);
+    const response = await post({
+      stop_receiver_on_seek: true, gapless_next_track: true, gapless_buffer_seconds: 30
+    });
     assert.equal(response.status, 200);
     state = await response.json();
     assert.equal(state.playback.stop_receiver_on_seek, true);
     assert.equal(state.playback.pending, false);
+    assert.equal(state.playback.gapless_next_track, true);
+    assert.equal(state.playback.gapless_buffer_seconds, 30);
     const saved = JSON.parse(await readFile(join(dir, '.state/receivers.json'), 'utf8'));
     assert.equal(saved.playback.stop_receiver_on_seek, true);
+    assert.equal(saved.playback.gapless_next_track, true);
+    assert.equal(saved.playback.gapless_buffer_seconds, 30);
     assert.deepEqual(JSON.parse(await readFile(join(dir, 'config.json'), 'utf8')), config);
     const html = await (await fetch(base)).text();
     assert.match(html, /Stop Sendspin output while seeking/);
     assert.match(html, /old audio continues to play/);
+    assert.match(html, /Prepare next track/);
+    assert.doesNotMatch(html, /experimental/i);
+    assert.match(html, /name="gapless_buffer_seconds"/);
     await stop();
     await start();
     state = await (await fetch(`${base}/api/state`)).json();
     assert.equal(state.playback.stop_receiver_on_seek, true);
+    assert.equal(state.playback.gapless_next_track, true);
+    assert.equal(state.playback.gapless_buffer_seconds, 30);
   } finally {
     await stop();
     await rm(dir, { recursive: true, force: true });
@@ -130,7 +143,8 @@ test('web UI switch renders the saved value and submits a positive boolean with 
   }
   let state = {
     csrf: 'synthetic-csrf', mode: 'automatic', routes: [], players: [], manual: null,
-    playback: { stop_receiver_on_seek: false, pending: false }
+    playback: { stop_receiver_on_seek: false, gapless_next_track: false,
+      gapless_buffer_seconds: 60, pending: false }
   };
   const calls = [];
   runInNewContext(await readFile(new URL('../src/web/app.js', import.meta.url), 'utf8'), {
@@ -151,12 +165,23 @@ test('web UI switch renders the saved value and submits a positive boolean with 
   assert.equal(field.checked, false);
   assert.equal(field.disabled, false);
   field.checked = true;
+  const gapless = node('#playback-form-gapless_next_track');
+  const buffer = node('#playback-form-gapless_buffer_seconds');
+  assert.equal(gapless.checked, false);
+  assert.equal(gapless.disabled, false);
+  assert.equal(buffer.value, 60);
+  gapless.checked = true;
+  buffer.value = '30';
   node('#playback-form').listeners.submit({
     preventDefault() {}, currentTarget: node('#playback-form')
   });
   await new Promise(setImmediate);
   const submitted = calls.find(call => call.url === '/api/playback');
-  assert.deepEqual(JSON.parse(submitted.input.body), { stop_receiver_on_seek: true });
+  assert.deepEqual(JSON.parse(submitted.input.body), {
+    stop_receiver_on_seek: true, gapless_next_track: true, gapless_buffer_seconds: 30
+  });
   assert.equal(submitted.input.headers['X-CSRF-Token'], 'synthetic-csrf');
   assert.equal(field.checked, true);
+  assert.equal(gapless.checked, true);
+  assert.equal(buffer.value, 30);
 });

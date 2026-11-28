@@ -19,7 +19,7 @@
 - The Python worker resolves media through a persistent Node subprocess (`src/sender_resolver.py` → `src/youtube-resolver.mjs --serve`), decodes with FFmpeg, and sends PCM through `src/source_client.py`. MA output ownership lives in `src/routing.py`.
 - Bridge↔worker and worker↔resolver stdin/stdout are JSON-line protocols; arbitrary stdout diagnostics break RPC. Use the existing structured events and sanitized logging.
 - `src/web/` is served directly by the manager, without bundling.
-- Root `config.json` seeds operator defaults; `.state/receivers.json` stores UI-managed routing and playback preferences, which override those defaults. Docker mounts root config read-only. Seek-policy changes use live manager→bridge→worker IPC; exclude only that policy from restart fingerprints. Generated per-route configs are startup snapshots passed via `BRIDGE_CONFIG`/`BRIDGE_STATE_DIR`.
+- Root `config.json` seeds operator defaults; `.state/receivers.json` stores UI-managed routing and playback preferences, which override those defaults. Docker mounts root config read-only. Seek policy and next-track preparation settings use live manager→bridge→worker IPC; exclude only these playback preferences from restart fingerprints. Generated per-route configs are startup snapshots passed via `BRIDGE_CONFIG`/`BRIDGE_STATE_DIR`.
 - Preserve `.state/`: it includes receiver identities, Sendspin keys, pairing, and server pins. Current-track encoded audio is session-local RAM only (32 MiB limit); it is not next-track prefetch and must never share sender-authorized data between tracks/sessions.
 
 ## Playback invariants
@@ -29,7 +29,16 @@
 - Per-speaker pause uses MA Stop to interrupt buffered output while retaining the cast session. Seeking optionally stops output (`stop_receiver_on_seek`, UI override); continuous seeking cannot flush audio already queued downstream. Distinguish intentional source-stop callbacks from external takeover; never reclaim or power down another owner's playback.
 - Resolver initialization is reusable, sender authorization is not: serialize credential-bearing requests, clear sender context after each request, and kill/reap the resolver on cancellation or RPC timeout. Missing sender authorization fails closed unless `allow_anonymous_fallback` is explicitly `true`.
 - FFmpeg shutdown must cancel any pending frame-read task, drain stdout and serialize reads with the capture loop; waiting without draining can deadlock on a full PCM pipe.
-- Read `docs/playback-latency-notes.md` before changing queue behavior: next-track lookahead was deliberately removed. Current-track fetching is separate; `docs/seek-buffer-evaluation.md` records why first-PCM timings must not be mistaken for audible seek latency.
+- Current-track fetching is separate from next-track preparation in `src/gapless.py`. Preserve receiver-authorized selection, exact sender-token and queue-occurrence matching, bounded session-local buffers, partial-frame continuity, and background validation of params-only differences. `docs/seek-buffer-evaluation.md` records why first-PCM timings must not be mistaken for audible seek latency.
+
+## Next-track preparation
+
+- `gapless_next_track` defaults to false; `gapless_buffer_seconds` is an integer from 1–60, default 60. UI preferences override config defaults and apply live. Disabling or resizing must preserve an adopted decoder and any pending validation.
+- Prepare one next item during the current track's final 90 seconds, using a separate persistent sender resolver and held FFmpeg decoder. The PCM prefix is bounded at 11,520,000 bytes (60 seconds); preparations expire after 120 seconds. This is separate from the current-track 32 MiB encoded cache.
+- Only automatic, position-zero transitions qualify. Require matching video, queue occurrence, sender token, freshness, and decoder health. Queue edits, seeks, replacement, genuine Stop, disconnect, and takeover invalidate obsolete preparation. Never delay foreground playback waiting for incomplete preparation.
+- `Playlist.next()` commits selection before awaiting the next queue refresh; do not await that refresh at the audio boundary. The worker asks the receiver to select, bounds the handoff at 250 ms, and joins the old partial PCM frame to the next prefix. Continue the same decoder after the prefix; do not reopen or seek at that boundary.
+- Params-only differences permit provisional playback only with private representation evidence. Resolve the actual selection in the background and compare metadata plus a bounded encoded-prefix hash; failure or mismatch stops playback. This is not proof of whole-file equality, and some prepared audio may already have played. Pause/seek must not cancel required validation of the same selection.
+- `LOOKAHEAD_READY`, `LOOKAHEAD_HIT`, `LOOKAHEAD_VALIDATED`, and `LOOKAHEAD_BOUNDARY` distinguish preparation, adoption, validation, and source handoff. Source timings are not speaker-audible gap measurements; codec padding and downstream buffering remain separate.
 
 ## Security and deployment gotchas
 

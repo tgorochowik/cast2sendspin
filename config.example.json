@@ -6,5 +6,7 @@
   "management_host": "0.0.0.0",
   "management_port": 8790,
   "allow_anonymous_fallback": false,
-  "stop_receiver_on_seek": false
+  "stop_receiver_on_seek": false,
+  "gapless_next_track": false,
+  "gapless_buffer_seconds": 60
 }
