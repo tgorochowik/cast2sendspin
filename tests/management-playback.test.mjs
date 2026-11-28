@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:net';
-import { spawn } from 'node:child_process';
+import { request as httpRequest } from 'node:http';
+import { spawn, execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { createInterface } from 'node:readline';
 import { once } from 'node:events';
 import { mkdtemp, symlink, writeFile, readFile, chmod, rm } from 'node:fs/promises';
@@ -65,6 +67,23 @@ test('management preference API is CSRF-protected, strict, persistent and does n
     // No virtualenv or routes in this private fixture: discovery fails locally
     // before any network/MA/token access. Only management runs.
     await start();
+    const proxyRequest = origin => new Promise((resolve, reject) => {
+      const request = httpRequest({
+        host: '127.0.0.1', port, path: '/api/state',
+        headers: { Host: 'music.example.test', Origin: origin }
+      }, response => {
+        response.resume();
+        response.on('end', () => resolve(response.statusCode));
+      });
+      request.on('error', reject);
+      request.end();
+    });
+    assert.equal(await proxyRequest('https://music.example.test'), 200);
+    assert.equal(await proxyRequest('https://attacker.test'), 403);
+    if (process.platform === 'linux') {
+      assert.equal((await fetch(`http://127.0.0.2:${port}/api/state`)).status, 200);
+    }
+    await promisify(execFile)(process.execPath, [fileURLToPath(new URL('../src/healthcheck.mjs', import.meta.url))], { cwd: dir });
     let state = await (await fetch(`${base}/api/state`)).json();
     assert.equal(state.playback.stop_receiver_on_seek, false);
     const post = (input, csrf = state.csrf, origin) => fetch(`${base}/api/playback`, {

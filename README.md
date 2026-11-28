@@ -48,7 +48,8 @@ with Music Assistant and its Sendspin Source provider available.
     npm start
    ```
 
-4. Open **http://localhost:8790**, name a receiver, and enable it.
+4. Open **http://localhost:8790** (or `http://<server-ip>:8790` from another
+   device), name a receiver, and enable it.
 
 5. Open YouTube Music, tap **Cast**, select your receiver, and play.
 
@@ -120,7 +121,9 @@ docker compose up -d
 ```
 
 Keep `.state/`, `config.json`, and `.ma_token` when upgrading.
-The management UI stays loopback-only; keep receiver ports on your trusted LAN.
+The management UI listens on port 8790 without authentication. Use it on a
+trusted local network. To restrict it to the host, set `"management_host":
+"127.0.0.1"` in `config.json`.
 
 ## Build & publish
 

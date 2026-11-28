@@ -2,7 +2,10 @@ import { readFile } from 'node:fs/promises';
 
 try {
   const config = JSON.parse(await readFile('config.json', 'utf8'));
-  const host = config.management_host === '::1' ? '[::1]' : (config.management_host || '127.0.0.1');
+  const configuredHost = config.management_host || '0.0.0.0';
+  const target = configuredHost === '0.0.0.0' ? '127.0.0.1'
+    : configuredHost === '::' ? '::1' : configuredHost;
+  const host = target.includes(':') ? `[${target}]` : target;
   const response = await fetch(`http://${host}:${config.management_port || 8790}/api/state`, {
     signal: AbortSignal.timeout(4000)
   });

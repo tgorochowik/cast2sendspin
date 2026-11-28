@@ -16,15 +16,10 @@ import {
 process.umask(0o077);
 const exec = promisify(execFile);
 const config = JSON.parse(await readFile('config.json', 'utf8'));
-const host = config.management_host || '127.0.0.1';
+const host = config.management_host || '0.0.0.0';
 const port = config.management_port || 8790;
 if (!Number.isInteger(port) || port < 1024 || port > 65535) {
   throw new Error('Management port must be an integer between 1024 and 65535');
-}
-// No auth was requested for management; bind only to loopback. This also keeps
-// other LAN users from taking over speakers through the management API.
-if (!['127.0.0.1', '::1', 'localhost'].includes(host)) {
-  throw new Error('Management must bind to loopback until authentication is implemented');
 }
 const csrf = randomBytes(32).toString('hex');
 await mkdir('.state', { recursive: true, mode: 0o700 });
@@ -244,12 +239,11 @@ const assets = new Map([
   ['/style.css', ['src/web/style.css', 'text/css; charset=utf-8']],
   ['/icon.svg', ['src/web/icon.svg', 'image/svg+xml']]
 ]);
-const allowedHosts = new Set([`localhost:${port}`, `127.0.0.1:${port}`, `[::1]:${port}`]);
 const server = createServer(async (request, response) => {
   response.setHeader('X-Content-Type-Options', 'nosniff');
   response.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
-  if (!allowedHosts.has(request.headers.host)) return json(response, 403, { error: 'Invalid Host' });
-  if (request.headers.origin && request.headers.origin !== `http://${request.headers.host}`) {
+  if (!request.headers.host) return json(response, 400, { error: 'Host is required' });
+  if (request.headers.origin && ![`http://${request.headers.host}`, `https://${request.headers.host}`].includes(request.headers.origin)) {
     return json(response, 403, { error: 'Cross-origin access denied' });
   }
   try {

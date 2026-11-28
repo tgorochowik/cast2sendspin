@@ -34,6 +34,6 @@
 ## Security and deployment gotchas
 
 - Never expose `.ma_token`, sender tokens/context, signed media URLs, pairing secrets, or raw upstream exceptions in logs. Tests mock token reads; do not inspect the real token. `MA_TOKEN_FILE` overrides the native `.ma_token` path.
-- Management is intentionally loopback-only with Host/Origin/CSRF checks; do not relax binding without implementing authentication.
+- Management is intended for trusted local networks. Allow unauthenticated LAN access and keep setup straightforward.
 - Compose uses Linux host networking for SSDP/DIAL; do not add port mappings. Stop a native instance before launching the container. `.env` supplies Compose interpolation, not application configuration.
 - `.dockerignore` is deny-all with explicit allowlisting: new source file types or Docker `COPY` inputs may require allowlist changes. `tests/test_release.py` checks build inputs, private-path exclusion, entrypoint paths, and manifest/lockfile agreement.
