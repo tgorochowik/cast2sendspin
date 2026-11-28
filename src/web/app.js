@@ -92,8 +92,8 @@ function render() {
   bufferSeconds.disabled = false;
   playbackForm.querySelector('button').disabled = false;
   $('#playback-status').textContent = snapshot.playback.pending
-    ? 'Saved; waiting for receivers to acknowledge the change.'
-    : 'Seeking applies on the next seek; preparation changes apply to upcoming transitions. No casting restart.';
+    ? 'Saved. Applying changes…'
+    : 'Changes apply without restarting casting.';
   $('#refresh').disabled = false;
   modeButtons.forEach(button => {
     button.disabled = false;

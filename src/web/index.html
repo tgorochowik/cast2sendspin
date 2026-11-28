@@ -64,18 +64,12 @@
     <section class="playback-section" aria-labelledby="playback-title">
       <div>
         <h2 id="playback-title">Playback</h2>
-        <p id="seek-description">Keeping the output running delivers new-position audio much faster,
-          but may feel more sluggish because old audio continues to play from MA and speaker buffers.
-          Turn this on to interrupt old audio before seeking. Pause still stops output promptly.</p>
-        <p class="hint">The current song is fetched ahead automatically while playback starts
-          (32 MiB cache limit per receiver).
-          This switch applies to per-speaker receivers; single-source mode leaves MA outputs alone.</p>
-        <p id="gapless-description"><strong>Seamless transitions:</strong>
-          prepare the next track ahead of time for automatic playback.
-          Uses up to 11.5 MB of extra audio memory per receiver at 60 seconds.
-          Changed playback parameters are validated in the background; playback stops
-          if validation fails, but some prepared audio may already have played.
-          Speaker-audible gaplessness is not guaranteed. Applies to both routing modes.</p>
+        <p id="seek-description"><strong>Seeking:</strong> Stop old audio before jumping
+          to a new position. Turn off to keep the output running, though you may hear
+          a short delay. Per-speaker mode only.</p>
+        <p id="gapless-description"><strong>Next track:</strong> Prepare audio ahead
+          to reduce gaps between songs. Choose 1–60 seconds to buffer.
+          Applies when songs advance automatically, not when you press Skip.</p>
         <p id="playback-status" class="hint" role="status"></p>
       </div>
       <form id="playback-form">

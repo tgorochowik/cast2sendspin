@@ -113,7 +113,9 @@ test('management preference API is CSRF-protected, strict, persistent and does n
     assert.deepEqual(JSON.parse(await readFile(join(dir, 'config.json'), 'utf8')), config);
     const html = await (await fetch(base)).text();
     assert.match(html, /Stop Sendspin output while seeking/);
-    assert.match(html, /old audio continues to play/);
+    assert.match(html, /Stop old audio before jumping/);
+    assert.match(html, /not when you press Skip/);
+    assert.doesNotMatch(html, /MiB|playback parameters|validation fails/);
     assert.match(html, /Prepare next track/);
     assert.doesNotMatch(html, /experimental/i);
     assert.match(html, /name="gapless_buffer_seconds"/);
