@@ -11,6 +11,10 @@ import { bindPlaybackSettings } from './playback-settings.mjs';
 
 process.umask(0o077);
 const config = JSON.parse(await readFile(process.env.BRIDGE_CONFIG || 'config.json', 'utf8'));
+if (config.verify_ssl !== undefined && typeof config.verify_ssl !== 'boolean') {
+  throw new Error('verify_ssl must be a boolean');
+}
+process.env.NODE_TLS_REJECT_UNAUTHORIZED = config.verify_ssl === false ? '0' : '1';
 
 class Worker extends EventEmitter {
   pending = new Map();

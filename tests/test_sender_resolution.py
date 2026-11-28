@@ -3,7 +3,7 @@ import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
 from routing import ManualSession
-from worker import Worker
+from worker import Worker, resolve
 
 
 class SenderResolutionTests(unittest.IsolatedAsyncioTestCase):
@@ -39,6 +39,20 @@ class SenderResolutionTests(unittest.IsolatedAsyncioTestCase):
                     result = await worker.resolve_media("ZFZM6jDTWd4", {})
         self.assertEqual(result["resolver"], "anonymous")
         self.assertEqual(emit.call_args.args[0], "ANONYMOUS_FALLBACK")
+
+    async def test_anonymous_fallback_receives_tls_setting(self):
+        worker = self.worker(allow_anonymous_fallback=True, verify_ssl=False)
+        with patch.object(worker.resolver, "resolve", AsyncMock(side_effect=RuntimeError)):
+            with patch("worker.resolve", return_value={"url": "https://example.test/audio"}) as resolve:
+                await worker.resolve_media("ZFZM6jDTWd4", {})
+        resolve.assert_called_once_with("ZFZM6jDTWd4", verify_ssl=False)
+
+    async def test_anonymous_extractor_uses_configured_tls_policy(self):
+        for verify in (True, False):
+            with self.subTest(verify=verify), patch("worker.yt_dlp.YoutubeDL") as factory:
+                factory.return_value.__enter__.return_value.extract_info.return_value = {}
+                resolve("ZFZM6jDTWd4", verify_ssl=verify)
+                self.assertEqual(factory.call_args.args[0]["nocheckcertificate"], not verify)
 
     async def test_stop_cancels_resolution_before_claiming_source(self):
         worker = self.worker()

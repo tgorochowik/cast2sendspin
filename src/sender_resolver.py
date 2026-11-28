@@ -2,15 +2,17 @@
 import asyncio
 import contextlib
 import json
+import os
 
 
 class SenderResolver:
-    def __init__(self, on_timing=None):
+    def __init__(self, on_timing=None, *, verify_ssl=True):
         self.process = None
         self.lock = asyncio.Lock()
         self.sequence = 0
         self.closed = False
         self.on_timing = on_timing
+        self.verify_ssl = verify_ssl
 
     async def _stop(self):
         proc, self.process = self.process, None
@@ -39,6 +41,7 @@ class SenderResolver:
                             "node", "src/youtube-resolver.mjs", "--serve",
                             stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
                             stderr=asyncio.subprocess.DEVNULL, limit=65536,
+                            env={**os.environ, "NODE_TLS_REJECT_UNAUTHORIZED": "1" if self.verify_ssl else "0"},
                         )
                     self.process.stdin.write(payload + b"\n")
                     await self.process.stdin.drain()

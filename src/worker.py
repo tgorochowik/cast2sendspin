@@ -11,6 +11,7 @@ import math
 import os
 import re
 import signal
+import ssl
 import sys
 from array import array
 from pathlib import Path
@@ -21,7 +22,7 @@ from aiosendspin.models.player import SupportedAudioFormat
 from aiosendspin.models.types import AudioCodec
 
 from ma import MA
-from app_config import load_config, stop_receiver_on_seek
+from app_config import load_config, stop_receiver_on_seek, verify_ssl
 from routing import ManualSession, SessionRouter, owns_source, validate_target
 from source_client import connect_source
 from sender_resolver import SenderResolver
@@ -71,13 +72,14 @@ class Quiet:
     def error(self, *_): pass
 
 
-def resolve(video_id):
+def resolve(video_id, *, verify_ssl=True):
     """Explicit opt-in anonymous fallback, never the default account resolver."""
     with yt_dlp.YoutubeDL({
         "quiet": True, "no_warnings": True, "logger": Quiet(),
         "format": "bestaudio/worst[acodec!=none]/best", "noplaylist": True,
         "js_runtimes": {"node": {}}, "cachedir": ".state/yt-cache",
         "socket_timeout": 15, "retries": 2,
+        "nocheckcertificate": not verify_ssl,
         # This client currently returns usable HLS without the regular web
         # client's PO-token requirement. Prefer an audio-only rendition, else
         # the smallest combined rendition; FFmpeg discards video.
@@ -90,6 +92,7 @@ def resolve(video_id):
 class Worker:
     def __init__(self, ma, config):
         self.ma, self.config = ma, config
+        self.verify_ssl = verify_ssl(config)
         self.manual = config.get("routing_mode") == "manual"
         self.continuous_seek = not stop_receiver_on_seek(config) and not self.manual
         self.nonblocking_pcm = self.continuous_seek
@@ -113,7 +116,9 @@ class Worker:
         self.monitor_task = None
         self.capture_failure = None
         self.resolution_task = None
-        self.resolver = SenderResolver(lambda **fields: emit("RESOLVER_TIMING", **fields))
+        self.resolver = SenderResolver(
+            lambda **fields: emit("RESOLVER_TIMING", **fields), verify_ssl=self.verify_ssl
+        )
         self.resolver_warmup_task = None
         self.decoder_diagnostics = set()
         self.media_buffer = None
@@ -134,7 +139,7 @@ class Worker:
                 raise RuntimeError("Sender-authorized audio unavailable") from None
             emit("ANONYMOUS_FALLBACK", video_id=video_id,
                  reason="Explicitly enabled anonymous fallback; sender account is not used")
-            info = await asyncio.to_thread(resolve, video_id)
+            info = await asyncio.to_thread(resolve, video_id, verify_ssl=self.verify_ssl)
             return {**info, "resolver": "anonymous"}
 
     async def start(self):
@@ -164,7 +169,7 @@ class Worker:
             cache = MediaBuffer(
                 info["url"], info.get("content_length"), emit,
                 user_agent=(info.get("http_headers") or {}).get("User-Agent", "cast2sendspin"),
-                prefetch_delay=delay / 1000,
+                prefetch_delay=delay / 1000, verify_ssl=self.verify_ssl,
             )
             async with asyncio.timeout(3):
                 await cache.start()
@@ -456,8 +461,14 @@ class Worker:
             raise RuntimeError("Extractor did not return an HTTPS audio stream")
         if self.media_buffer:
             url = self.media_buffer.url
-        input_options = (("-rw_timeout", "10000000") if self.media_buffer
-                         else FFMPEG_HTTP_OPTIONS)
+        if self.media_buffer:
+            input_options = ("-rw_timeout", "10000000")
+        else:
+            tls_options = ("-tls_verify", "1" if self.verify_ssl else "0")
+            ca_file = ssl.get_default_verify_paths().cafile if self.verify_ssl else None
+            if ca_file:
+                tls_options += ("-ca_file", ca_file)
+            input_options = (*FFMPEG_HTTP_OPTIONS, *tls_options)
         # No shell or raw stderr dump: signed URLs must not enter logs.
         self.decoder = await asyncio.create_subprocess_exec(
             "ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "verbose",
@@ -783,8 +794,10 @@ async def handle_command(worker, request):
 
 async def main():
     config = load_config()
-    async with aiohttp.ClientSession() as session:
-        worker = Worker(MA(session, config["ma_url"]), config)
+    should_verify = verify_ssl(config)
+    os.environ["NODE_TLS_REJECT_UNAUTHORIZED"] = "1" if should_verify else "0"
+    async with aiohttp.ClientSession(connector=aiohttp.TCPConnector(ssl=should_verify)) as session:
+        worker = Worker(MA.from_config(session, config), config)
         tasks = set()
         reader = asyncio.StreamReader(limit=65536)
         protocol = asyncio.StreamReaderProtocol(reader)

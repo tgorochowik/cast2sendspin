@@ -1,5 +1,6 @@
 {
   "ma_url": "http://192.168.1.10:8095",
+  "verify_ssl": true,
   "sendspin_url": "ws://192.168.1.10:8927/sendspin",
   "dial_interface": "eth0",
   "management_host": "0.0.0.0",

@@ -7,15 +7,15 @@ import sys
 
 import aiohttp
 
-from app_config import load_config
+from app_config import load_config, verify_ssl
 from ma import MA
 from routing import supports_power, validate_target
 
 
 async def main():
     config = load_config()
-    async with aiohttp.ClientSession() as session:
-        ma = MA(session, config["ma_url"])
+    async with aiohttp.ClientSession(connector=aiohttp.TCPConnector(ssl=verify_ssl(config))) as session:
+        ma = MA.from_config(session, config)
         try:
             if "--connection-only" in sys.argv:
                 await ma.client.connect()

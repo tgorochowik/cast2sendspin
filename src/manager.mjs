@@ -16,6 +16,10 @@ import {
 process.umask(0o077);
 const exec = promisify(execFile);
 const config = JSON.parse(await readFile('config.json', 'utf8'));
+if (config.verify_ssl !== undefined && typeof config.verify_ssl !== 'boolean') {
+  throw new Error('verify_ssl must be a boolean');
+}
+process.env.NODE_TLS_REJECT_UNAUTHORIZED = config.verify_ssl === false ? '0' : '1';
 const host = config.management_host || '0.0.0.0';
 const port = config.management_port || 8790;
 if (!Number.isInteger(port) || port < 1024 || port > 65535) {

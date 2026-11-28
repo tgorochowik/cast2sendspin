@@ -44,6 +44,20 @@ class PersistentResolverTests(unittest.IsolatedAsyncioTestCase):
         proc.kill.assert_called_once()
         proc.communicate.assert_awaited_once()
 
+    async def test_tls_setting_reaches_resolver_process(self):
+        for verify in (True, False):
+            proc = self.process()
+            resolver = SenderResolver(verify_ssl=verify)
+            with self.subTest(verify=verify), patch(
+                "sender_resolver.asyncio.create_subprocess_exec", AsyncMock(return_value=proc)
+            ) as spawn:
+                try:
+                    await resolver.warmup()
+                    self.assertEqual(spawn.call_args.kwargs["env"]["NODE_TLS_REJECT_UNAUTHORIZED"],
+                                     "1" if verify else "0")
+                finally:
+                    await resolver.close()
+
     async def test_cancellation_kills_and_reaps_process_before_next_request(self):
         old, new = self.process(), self.process()
         resolver = SenderResolver()

@@ -21,7 +21,7 @@ class BufferError(RuntimeError):
 
 class MediaBuffer:
     def __init__(self, source_url, size, on_event, *, user_agent="cast2sendspin",
-                 prefetch_delay=0):
+                 prefetch_delay=0, verify_ssl=True):
         if type(size) is not int or not 0 < size <= MAX_BYTES:
             raise BufferError("unsupported_size")
         self.source_url = source_url
@@ -29,6 +29,7 @@ class MediaBuffer:
         self.on_event = on_event
         self.user_agent = user_agent
         self.prefetch_delay = prefetch_delay
+        self.verify_ssl = verify_ssl
         self.chunks = {}
         self.buffered_bytes = 0
         self.closed = False
@@ -54,7 +55,7 @@ class MediaBuffer:
     async def start(self):
         self.started = asyncio.get_running_loop().time()
         self.session = aiohttp.ClientSession(
-            connector=aiohttp.TCPConnector(limit=2),
+            connector=aiohttp.TCPConnector(limit=2, ssl=self.verify_ssl),
             cookie_jar=aiohttp.DummyCookieJar(), auto_decompress=False,
             timeout=aiohttp.ClientTimeout(total=3, connect=2, sock_read=2),
         )

@@ -39,6 +39,10 @@ with Music Assistant and its Sendspin Source provider available.
    - **`.ma_token`**: paste an MA access token with player-control and
      provider/player-configuration permissions.
 
+   For HTTPS endpoints with untrusted certificates, optionally set
+   `"verify_ssl": false` in `config.json`. This disables certificate
+   verification for outgoing connections throughout the app.
+
 3. Install dependencies once, then start:
 
    ```sh

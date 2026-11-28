@@ -2,12 +2,14 @@
 from pathlib import Path
 import asyncio
 import os
+import ssl
 
 import aiohttp
 from music_assistant_client import MusicAssistantClient
 from music_assistant_client.exceptions import (
     CannotConnect, ConnectionClosed, ConnectionFailed, InvalidState, NotConnected,
 )
+from app_config import verify_ssl as config_verify_ssl
 
 
 class MAError(RuntimeError):
@@ -15,12 +17,25 @@ class MAError(RuntimeError):
 
 
 class MA:
-    def __init__(self, session: aiohttp.ClientSession, base: str):
+    def __init__(self, session: aiohttp.ClientSession, base: str, *, verify_ssl: bool = True):
+        if type(verify_ssl) is not bool:
+            raise ValueError("verify_ssl must be a boolean")
         self.session = session
         self.base = base.rstrip("/")
         self._token = Path(os.environ.get("MA_TOKEN_FILE", ".ma_token")).read_text().strip()
-        self.client = MusicAssistantClient(self.base, session, token=self._token)
+        ssl_context = None
+        if not verify_ssl:
+            ssl_context = ssl.create_default_context()
+            ssl_context.check_hostname = False
+            ssl_context.verify_mode = ssl.CERT_NONE
+        self.client = MusicAssistantClient(
+            self.base, session, token=self._token, ssl_context=ssl_context
+        )
         self.lock = asyncio.Lock()
+
+    @classmethod
+    def from_config(cls, session: aiohttp.ClientSession, config: dict):
+        return cls(session, config["ma_url"], verify_ssl=config_verify_ssl(config))
 
     async def call(self, command, **args):
         # Setup flows are bound to the connection: use a persistent authenticated
