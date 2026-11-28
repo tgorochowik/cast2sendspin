@@ -101,10 +101,10 @@ For a Linux homelab server, **[`compose.yaml`](compose.yaml)** pulls a prebuilt
 GHCR image instead. Use the same `config.json` and `.ma_token` from above; no
 local Node.js, Python, or FFmpeg installation is needed.
 
-Copy **[`.env.example`](.env.example)** to `.env`, set
-`IMAGE=ghcr.io/YOUR_GITHUB_USER/cast2sendspin:latest` using your lowercase GitHub
-name, and match `PUID`/`PGID` to the files' owner. Stop any locally running
-instance before starting Docker.
+Compose defaults to `ghcr.io/tgorochowik/cast2sendspin:latest`.
+Copy **[`.env.example`](.env.example)** to `.env` and match `PUID`/`PGID` to the
+files' owner. Set `IMAGE` only to override the default (for example, a fork or
+local build). Stop any locally running instance before starting Docker.
 
 ```sh
 cp .env.example .env

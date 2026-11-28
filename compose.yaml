@@ -1,6 +1,6 @@
 services:
   cast2sendspin:
-    image: "${IMAGE:?Set IMAGE in .env to your GHCR image}"
+    image: "${IMAGE:-ghcr.io/tgorochowik/cast2sendspin:latest}"
     # Linux host networking preserves SSDP multicast and advertised LAN URLs.
     # Do not add ports: mappings when using host networking.
     network_mode: host
