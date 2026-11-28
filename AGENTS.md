@@ -19,6 +19,7 @@
 - The Python worker resolves media through a persistent Node subprocess (`src/sender_resolver.py` → `src/youtube-resolver.mjs --serve`), decodes with FFmpeg, and sends PCM through `src/source_client.py`. MA output ownership lives in `src/routing.py`.
 - Bridge↔worker and worker↔resolver stdin/stdout are JSON-line protocols; arbitrary stdout diagnostics break RPC. Use the existing structured events and sanitized logging.
 - `src/web/` is served directly by the manager, without bundling.
+- The persistent resolver reuses initialization, not sender credentials. Current-track encoded buffering starts playback after the first chunk, prioritizes seek misses, and falls back to direct streaming for unknown-size, oversized, or unsupported range responses.
 - Root `config.json` seeds operator defaults; `.state/receivers.json` stores UI-managed routing and playback preferences, which override those defaults. Docker mounts root config read-only. Seek policy and next-track preparation settings use live manager→bridge→worker IPC; exclude only these playback preferences from restart fingerprints. Generated per-route configs are startup snapshots passed via `BRIDGE_CONFIG`/`BRIDGE_STATE_DIR`.
 - Preserve `.state/`: it includes receiver identities, Sendspin keys, pairing, and server pins. Current-track encoded audio is session-local RAM only (32 MiB limit); it is not next-track prefetch and must never share sender-authorized data between tracks/sessions.
 
@@ -46,3 +47,5 @@
 - Management is intended for trusted local networks. Allow unauthenticated LAN access and keep setup straightforward.
 - Compose uses Linux host networking for SSDP/DIAL; do not add port mappings. Stop a native instance before launching the container. `.env` supplies Compose interpolation, not application configuration.
 - `.dockerignore` is deny-all with explicit allowlisting: new source file types or Docker `COPY` inputs may require allowlist changes. `tests/test_release.py` checks build inputs, private-path exclusion, entrypoint paths, and manifest/lockfile agreement.
+- `.github/` workflows test and publish amd64/arm64 GHCR images on `main` and `v*` tags. Public pulls require a public GHCR package. Forks can override the Compose image through `IMAGE` in `.env`.
+- For a local image: `docker build -t cast2sendspin:local .`, then `IMAGE=cast2sendspin:local docker compose up -d`. This final-image build does not replace the separate test target.

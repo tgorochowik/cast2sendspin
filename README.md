@@ -6,117 +6,55 @@
 
 **YouTube Music → Music Assistant → your speakers.**
 
-Cast from the official YouTube Music app using the casting person's account,
-including Premium-quality audio. No shared Google login or browser cookies.
+Cast from the official YouTube Music app using your own account, including
+Premium-quality audio. No shared Google login or browser cookies needed.
 
-- Expose individual Music Assistant speakers as named receivers.
-- Or use one receiver and choose the player or group in Music Assistant.
-- Control playback, seeking, and volume from YouTube Music.
-- Keep YouTube's queue and autoplay, without replacing your MA queue.
-- Manage receivers in a small local web UI.
+- Give each Music Assistant speaker its own named cast receiver.
+- Or use a single receiver and choose your player or group in Music Assistant.
+- Control playback, volume, and seeking from YouTube Music.
+- Keep YouTube's queue and autoplay.
+- Reduce gaps between songs with optional next-track preparation.
+- Manage receivers and playback settings in a local web UI.
 
-## Quickstart
+## Setup
 
-Run locally to get started or try it out—**Docker is optional**. Once dependencies
-and configuration are set up, **`npm start` is all you need to launch the app**.
+You'll need Music Assistant with its **Sendspin Source** provider available,
+on the same LAN as your phone and this app.
 
-You'll need Node.js 22+, Python 3.14+, and FFmpeg, on the same LAN as your phone,
-with Music Assistant and its Sendspin Source provider available.
+Clone this repository, then prepare your configuration:
 
-1. Clone this repository, then prepare your configuration:
+```sh
+cp config.example.json config.json
+mkdir -p .state
+chmod 700 .state
+touch .ma_token
+chmod 600 .ma_token
+```
 
-   ```sh
-   cp config.example.json config.json
-   mkdir -p .state
-   chmod 700 .state
-   touch .ma_token
-   chmod 600 .ma_token
-   ```
+Edit `config.json` with your Music Assistant URL, Sendspin URL, and network
+interface (`ip -brief address` lists interfaces on Linux). Paste a Music Assistant
+access token into `.ma_token`; it needs player-control and
+provider/player-configuration permissions.
 
-2. Edit these files:
-   - **`config.json`**: set your MA URL, Sendspin URL, and host LAN interface
-     (`ip -brief address` lists interfaces).
-   - **`.ma_token`**: paste an MA access token with player-control and
-     provider/player-configuration permissions.
+### Run locally
 
-   For HTTPS endpoints with untrusted certificates, optionally set
-   `"verify_ssl": false` in `config.json`. This disables certificate
-   verification for outgoing connections throughout the app.
+Install **Node.js 22+**, **Python 3.14+**, and **FFmpeg**, then run:
 
-3. Install dependencies once, then start:
+```sh
+npm ci --ignore-scripts
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt
+npm start
+```
 
-   ```sh
-    npm ci --ignore-scripts
-    python3 -m venv .venv
-    .venv/bin/pip install -r requirements.txt
-    npm start
-   ```
+### Or use Docker
 
-4. Open **http://localhost:8790** (or `http://<server-ip>:8790` from another
-   device), name a receiver, and enable it.
+On Linux, the included Compose file runs the prebuilt
+`ghcr.io/tgorochowik/cast2sendspin:latest` image. No local Node.js, Python, or
+FFmpeg installation is needed.
 
-5. Open YouTube Music, tap **Cast**, select your receiver, and play.
-
-For manual routing, select **Single source** in the UI, then play its input from
-**Browse → Sendspin Source** on your chosen MA player or group.
-
-In per-speaker mode, pause stops MA's output while keeping the YouTube session;
-MA may show the speaker as idle. Resume restarts the input at the remembered
-position. The seeking preference below determines whether seeking interrupts the
-output or keeps it running. Restarting can still take time to buffer.
-Single-source/manual mode leaves MA's output controls alone.
-
-Each enabled receiver keeps a YouTube resolver warm to reduce new-track startup
-time. Initialization is reused, but sender credentials are cleared after each
-request; every track still uses the current sender's authorization.
-
-The selected track is fetched ahead automatically into a session-local
-encoded-audio memory cache, without re-encoding or additional quality loss.
-Playback starts after one small chunk, not the full download; seeks prioritize
-missing ranges. The limit is 32 MiB per receiver. Unknown-size, oversized, or
-unsupported range responses fall back to direct streaming during initialization.
-Nothing is saved to disk or shared between sessions. Next-track preparation is
-separate and disabled by default.
-
-### Seamless next-track playback
-
-In the web UI's **Playback** section, enable **Prepare next track**
-to reduce gaps when songs advance automatically. Set **Next-track buffer
-(seconds)** to 1–60 seconds (default: 60). Preparation is off by default and
-does not speed up manual skips. Save applies changes without restarting casting.
-
-### Seeking preference
-
-The web UI's **Stop Sendspin output while seeking** switch chooses the tradeoff:
-
-- **Off:** deliver new-position audio much faster without stopping MA output,
-  but seeking can feel more sluggish because old audio remains queued in MA or
-  speaker buffers.
-- **On:** stop the output before seeking, interrupting old audio, then restart
-  it at the new position.
-
-Pause and Stop keep their existing behavior. The switch applies to per-speaker
-routing only and takes effect on the **next seek without restarting casting**.
-UI choices persist in `.state/receivers.json`, including with Docker's read-only
-`config.json` mount. Set `"stop_receiver_on_seek": false` (or `true`) in
-`config.json` to seed the initial preference; an existing saved UI choice takes
-precedence. Older configurations retain their original stop-on-seek behavior
-unless a preference was set.
-
-See the [seek evaluation](docs/seek-buffer-evaluation.md) for the measured
-first-PCM timings and listening observations. Faster PCM delivery is not a
-promise of an instant audible seek.
-
-## Docker (optional)
-
-For a Linux homelab server, **[`compose.yaml`](compose.yaml)** pulls a prebuilt
-GHCR image instead. Use the same `config.json` and `.ma_token` from above; no
-local Node.js, Python, or FFmpeg installation is needed.
-
-Compose defaults to `ghcr.io/tgorochowik/cast2sendspin:latest`.
-Copy **[`.env.example`](.env.example)** to `.env` and match `PUID`/`PGID` to the
-files' owner. Set `IMAGE` only to override the default (for example, a fork or
-local build). Stop any locally running instance before starting Docker.
+Copy `.env.example` to `.env` and set `PUID` and `PGID` to match the owner of your
+configuration files. Stop any native instance before starting the container.
 
 ```sh
 cp .env.example .env
@@ -124,7 +62,7 @@ cp .env.example .env
 docker compose up -d
 ```
 
-### Updates
+To update:
 
 ```sh
 docker compose pull
@@ -132,46 +70,52 @@ docker compose up -d
 ```
 
 Keep `.state/`, `config.json`, and `.ma_token` when upgrading.
-The management UI listens on port 8790 without authentication. Use it on a
-trusted local network. To restrict it to the host, set `"management_host":
-"127.0.0.1"` in `config.json`.
 
-## Build & publish
+## Start casting
 
-Push this repository to GitHub. The included Actions workflow tests the app and
-publishes **amd64 + arm64** images to `ghcr.io/<owner>/<repo>` on `main` and
-`v*` tags. Set the GHCR package visibility to **Public** to pull without login.
-Use that image path in `.env` if you choose a different repository name.
+Open **http://localhost:8790** (or `http://<server-ip>:8790` from another device)
+and choose a routing mode:
 
-To build locally:
+- **Per-speaker:** name and enable a receiver for each supported speaker.
+  Chromecast-backed outputs aren't supported in this mode.
+- **Single source:** enable one receiver, then select its input under
+  **Browse → Sendspin Source** in Music Assistant on your chosen player or group.
+  Music Assistant controls the output speakers; YouTube Music's volume adjusts
+  the cast input.
 
-```sh
-docker build -t cast2sendspin:local .
-IMAGE=cast2sendspin:local docker compose up -d
-```
+In YouTube Music, tap **Cast**, select your receiver, and play.
+Renaming or disabling a receiver, or changing routing mode, ends active casting.
 
-## Development
+## Playback settings
 
-After the local setup above, run the tests with:
+These controls are in the UI's **Playback** section. Save applies changes without
+restarting casting, and your choices are remembered.
 
-```sh
-npm test
-PYTHONPATH=src .venv/bin/python -m unittest discover -s tests
-```
+| Setting | What it does |
+| --- | --- |
+| **Prepare next track** | Reduces gaps when songs advance automatically. Off by default; does not speed up manual skips. |
+| **Next-track buffer (seconds)** | How much of the next song to prepare: 1–60 seconds, default 60. |
+| **Stop Sendspin output while seeking** | On: interrupts old audio before seeking. Off: keeps the output running, but buffered audio may delay what you hear. Per-speaker mode only. |
 
-### Repository layout
+In per-speaker mode, pausing may show the speaker as idle in Music Assistant;
+resume continues from the remembered position.
 
-```text
-src/            Backend code (Node.js and Python)
-src/web/        Management UI and icon
-tests/          Node.js and Python tests
-.github/        CI and multi-architecture GHCR publishing
-compose.yaml    Homelab deployment using a GHCR image
-Dockerfile      Local and CI container builds
-```
+## Configuration
 
-Anonymous yt-dlp fallback is off by default. Enable it explicitly with
-`"allow_anonymous_fallback": true` in `config.json`.
+[`config.example.json`](config.example.json) lists the connection settings and
+playback defaults. Saved UI preferences take precedence over playback defaults.
+
+| Setting | Purpose |
+| --- | --- |
+| `ma_url` | Music Assistant's HTTP(S) address. |
+| `sendspin_url` | Its Sendspin WebSocket address. |
+| `dial_interface` | Network interface used to advertise cast receivers. |
+| `management_host` / `management_port` | Web UI address; defaults to `0.0.0.0:8790`. |
+| `verify_ssl` | Verify outgoing TLS certificates. Defaults to `true`; disable only if you trust endpoints with untrusted certificates. |
+| `allow_anonymous_fallback` | Allow playback without sender-account authorization when account resolution fails. Off by default. |
+
+The web UI has no authentication. Use it on a trusted LAN, or set
+`management_host` to `127.0.0.1` for access from this machine only.
 
 [Apache 2.0](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.md)
 
